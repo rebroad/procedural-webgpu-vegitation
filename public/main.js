@@ -3,8 +3,9 @@ const menu = document.querySelector('main')
 const button = menu.querySelector('button')
 const loading = document.querySelector('#loading')
 const track = loading.querySelector('.track')
-const resolution = [720, 864, 1080, 1296, 1440, 1800, 2160]
-const baseline = resolution.indexOf(1080)
+const touchMode = navigator.maxTouchPoints > 0 && matchMedia('(any-pointer: coarse)').matches
+const resolution = touchMode ? [360, 480, 600, 720, 864, 1080, 1296, 1440, 1800, 2160] : [720, 864, 1080, 1296, 1440, 1800, 2160]
+const baseline = resolution.indexOf(touchMode ? 480 : 1080)
 const targetMs = 30
 const fixed = Number(new URLSearchParams(location.search).get('height'))
 const manual = Number.isInteger(fixed) && fixed >= 240 && fixed <= 2160
@@ -93,22 +94,10 @@ function edgeTurn(position, size, delta) {
   return Math.sign(delta) * Math.max(0, 1 - distance / margin)
 }
 
-function isPhoneOrTablet() {
-  const { userAgentData, userAgent, platform, maxTouchPoints } = navigator
-  if (userAgentData?.mobile || userAgentData?.platform === 'Android') return true
-  if (/Android|iPhone|iPad|iPod|Mobile|Tablet|Silk\//i.test(userAgent)) return true
-  // iPadOS can identify as a Mac even with a trackpad attached.
-  if (platform === 'MacIntel' && maxTouchPoints > 1) return true
-  // Catch touch-only tablets in desktop mode without excluding touchscreen laptops.
-  return maxTouchPoints > 0 && matchMedia('(pointer: coarse) and (not (any-pointer: fine))').matches
-}
-
 async function start() {
-  if (isPhoneOrTablet()) {
-    document.querySelector('#desktop-required').hidden = false
-    return
-  }
-  menu.querySelector('footer').hidden = false
+  const footer = menu.querySelector('footer')
+  if (touchMode) footer.textContent = 'Drag to look around. Hold the on-screen arrows to move, rise or descend.'
+  footer.hidden = false
   if (!navigator.gpu) throw Error('WebGPU unavailable')
   loading.hidden = false
   resize()
@@ -137,6 +126,8 @@ async function start() {
   let previous
   let edgeX = 0
   let edgeY = 0
+  let touchLook
+  let touchControls
   function resetPointer() {
     previous = undefined
     edgeX = edgeY = 0
@@ -145,6 +136,7 @@ async function start() {
   const held = (...codes) => Number(codes.some(code => keys.has(code)))
   function resetInput() {
     keys.clear()
+    touchLook = undefined
     resetPointer()
     dx = dy = last = next = 0
   }
@@ -154,13 +146,77 @@ async function start() {
     resetInput()
     if (document.pointerLockElement === canvas) document.exitPointerLock()
     canvas.inert = true
+    if (touchControls) touchControls.style.display = 'none'
     button.querySelector('span').textContent = 'Resume'
     menu.hidden = false
     button.focus({preventScroll: true})
   }
+  if (touchMode) {
+    canvas.style.touchAction = 'none'
+    canvas.addEventListener('pointerdown', e => {
+      if (e.pointerType === 'mouse' || !menu.hidden || touchLook) return
+      e.preventDefault()
+      touchLook = { id: e.pointerId, x: e.clientX, y: e.clientY }
+      canvas.setPointerCapture(e.pointerId)
+      resetPointer()
+    })
+    canvas.addEventListener('pointermove', e => {
+      if (touchLook?.id !== e.pointerId) return
+      dx += e.clientX - touchLook.x
+      dy += e.clientY - touchLook.y
+      touchLook = { id: e.pointerId, x: e.clientX, y: e.clientY }
+    })
+    for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      canvas.addEventListener(event, e => {
+        if (touchLook?.id === e.pointerId) touchLook = undefined
+      })
+    }
+
+    touchControls = document.createElement('div')
+    touchControls.setAttribute('aria-label', 'Touch controls')
+    touchControls.style.cssText = 'display:none;position:fixed;left:0;right:0;bottom:0;padding:12px max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));z-index:10;justify-content:space-between;align-items:end;pointer-events:none;touch-action:none;box-sizing:border-box'
+    function controlsGroup(columns) {
+      const group = document.createElement('div')
+      group.style.cssText = 'display:grid;gap:6px;grid-template-columns:repeat(' + columns + ',48px)'
+      touchControls.append(group)
+      return group
+    }
+    function touchButton(group, label, name, key, column) {
+      const control = document.createElement('button')
+      control.type = 'button'
+      control.textContent = label
+      control.setAttribute('aria-label', name)
+      control.style.cssText = 'display:grid;place-items:center;width:48px;height:48px;min-width:0;min-height:0;padding:0;margin:0;border:1px solid #e0edb8;border-radius:12px;background:rgba(15,27,19,.78);color:#e0edb8;font:600 19px system-ui;pointer-events:auto;touch-action:none;user-select:none;cursor:pointer'
+      if (column) control.style.gridColumn = column
+      if (key) {
+        control.addEventListener('pointerdown', e => {
+          e.preventDefault()
+          control.setPointerCapture(e.pointerId)
+          keys.add(key)
+        })
+        for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+          control.addEventListener(event, () => keys.delete(key))
+        }
+      } else {
+        control.addEventListener('click', pause)
+      }
+      group.append(control)
+    }
+    const movement = controlsGroup(3)
+    touchButton(movement, '↑', 'Move forward', 'KeyW', '2')
+    touchButton(movement, '←', 'Move left', 'KeyA', '1')
+    touchButton(movement, '↓', 'Move backward', 'KeyS', '2')
+    touchButton(movement, '→', 'Move right', 'KeyD', '3')
+    const vertical = controlsGroup(2)
+    touchButton(vertical, '⏸', 'Pause', null, '2')
+    touchButton(vertical, '+', 'Rise', 'Space', '1')
+    touchButton(vertical, '−', 'Descend', 'ShiftLeft', '2')
+    document.body.append(touchControls)
+  }
   button.addEventListener('click', () => {
     menu.hidden = true
     canvas.inert = false
+    if (touchControls) touchControls.style.display = 'flex'
     animation = requestAnimationFrame(render)
   })
   addEventListener('keydown', e => {
@@ -177,6 +233,7 @@ async function start() {
   addEventListener('blur', resetInput)
 
   canvas.addEventListener('mousedown', e => {
+    if (e.sourceCapabilities?.firesTouchEvents || (touchMode && !matchMedia('(any-pointer: fine)').matches)) return
     if (e.button === 0 && !document.pointerLockElement) {
       canvas.requestPointerLock?.()?.catch(() => {})
     }
@@ -190,7 +247,7 @@ async function start() {
   })
   addEventListener('resize', resetPointer)
   document.addEventListener('mousemove', e => {
-    if (!menu.hidden) return
+    if (!menu.hidden || touchLook || e.sourceCapabilities?.firesTouchEvents) return
     if (document.pointerLockElement === canvas) {
       dx += e.movementX
       dy += e.movementY
@@ -234,7 +291,7 @@ start().catch(err => {
   console.error(err)
   loading.hidden = true
   const error = document.querySelector('#error')
-  error.textContent = 'Unable to start Ravine. Open this page in a WebGPU-enabled browser on localhost or HTTPS.'
+  error.textContent = navigator.gpu ? 'Unable to start Ravine on this GPU. Try a lower render height or another WebGPU-enabled browser.' : 'WebGPU is unavailable. Open Ravine in a WebGPU-enabled browser over HTTPS.'
   error.hidden = false
   button.querySelector('span').textContent = 'Retry'
   button.onclick = () => location.reload()
