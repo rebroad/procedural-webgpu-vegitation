@@ -118,6 +118,7 @@ impl Cushions {
     }
 
     pub(super) fn draw(&self, pass: &mut RenderPass, vp: Mat4, eye: V) {
+        if self.colonies.is_empty() { return; }
         pass.set_index_buffer(self.blades.slice(..), IndexFormat::Uint16);
         pass.set_vertex_buffer(0, self.roots.slice(..));
         let [x, y, z, w] = vp.transpose().to_cols_array_2d().map(Vec4::from_array);

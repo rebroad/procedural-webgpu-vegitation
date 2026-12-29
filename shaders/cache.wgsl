@@ -154,7 +154,7 @@ fn gravel(st:vec2f,n:i32)->vec4f{
 
 @compute @workgroup_size(8,8,1)
 fn main(@builtin(global_invocation_id) id:vec3u){
-    let st=(vec2f(id.xy)+0.5)/1024.;
+    let st=(vec2f(id.xy)+0.5)/vec2f(textureDimensions(page));
     var o:vec4f;
     if(id.z==0u){
         o=vec4f(fbm(st,6),fbm(st.yx+0.31,23),noise(st,107),hash(id.xy).x);
@@ -201,7 +201,7 @@ fn main(@builtin(global_invocation_id) id:vec3u){
         let h=fbm(p,21);
         o=vec4f(h,fbm(st+0.12,53),1.-smoothstep(0.,0.164,f.y),1.-smoothstep(0.,0.28,g.y));
     }else if(id.z==4u){
-        let e=vec2f(1./1024.,0.);
+        let e=vec2f(1./f32(textureDimensions(page).x),0.);
         let h=flowField(st);
         let grad=vec2f(flowField(st+e).x,flowField(st+e.yx).x)-h.xx;
         o=vec4f(0.5+grad*7.7,h.yz);

@@ -145,6 +145,7 @@ impl Batch {
         }
     }
     fn draw(&self, pass: &mut RenderPass, vp: Mat4, view: View) {
+        if self.full.ranges.is_empty() { return; }
         pass.set_vertex_buffer(0, self.vb.slice(..));
         match view {
             // The camera and its shadows see identical silhouettes at
@@ -384,17 +385,18 @@ fn layout(d: &Device, visibility: ShaderStages, kinds: &[BindingType]) -> BindGr
         entries: &entries,
     })
 }
-fn generate_cache(d: &Device, q: &Queue) -> TextureView {
+fn generate_cache(d: &Device, q: &Queue, size: u32) -> TextureView {
+    let levels = size.ilog2() + 1;
     const MATERIALS: u32 = 15;
     const GRADIENTS: u32 = 5;
     let texture = d.create_texture(&TextureDescriptor {
         label: Some("Procedural material cache"),
         size: Extent3d {
-            width: 1024,
-            height: 1024,
+            width: size,
+            height: size,
             depth_or_array_layers: MATERIALS + GRADIENTS,
         },
-        mip_level_count: 11,
+        mip_level_count: levels,
         sample_count: 1,
         dimension: TextureDimension::D2,
         format: Format::Rgba8Unorm,
@@ -437,12 +439,13 @@ fn generate_cache(d: &Device, q: &Queue) -> TextureView {
         let mut pass = enc.begin_compute_pass(&Default::default());
         pass.set_pipeline(pipe);
         pass.set_bind_group(0, &bind, &[]);
-        pass.dispatch_workgroups((128u32 >> n).max(1), (128u32 >> n).max(1), layers);
+        let groups = (size >> n).div_ceil(8).max(1);
+        pass.dispatch_workgroups(groups, groups, layers);
     };
     run(&cache, view(0, 0, MATERIALS), None, 0, MATERIALS);
     // Filter the height fields first. Derive a new surface gradient
     // at the footprint of each level so small facets retain their relief.
-    for n in 0..11 {
+    for n in 0..levels {
         if n != 0 {
             run(
                 &mip,
@@ -1265,6 +1268,7 @@ impl Renderer {
         ground_cover: &[u8],
         channel: &[u8],
         stone: &crate::geology::Stone,
+        mobile_level: u32,
         progress: impl AsyncFn(u8, &'static str),
     ) -> Result<Self, JsValue> {
         let instance = Instance::default();
@@ -1275,7 +1279,7 @@ impl Renderer {
             .map_err(|e| e.to_string())?;
         let adapter = instance
             .request_adapter(&RequestAdapterOptions {
-                power_preference: PowerPreference::HighPerformance,
+                power_preference: if mobile_level == 0 { PowerPreference::HighPerformance } else { PowerPreference::LowPower },
                 compatible_surface: Some(&surface),
                 ..Default::default()
             })
@@ -1358,12 +1362,18 @@ impl Renderer {
                 ground_cover,
             )
             .create_view(&Default::default());
+        let (shadow_size, sky_size, cache_size) = match mobile_level {
+            1 => (1024, 448, 256),
+            2 => (2048, 896, 512),
+            3 => (2048, 896, 1024),
+            _ => (SHADOW, 1792, 1024),
+        };
         let solar_depth = |usage| {
             d.create_texture(&TextureDescriptor {
                 label: Some("Solar visibility"),
                 size: Extent3d {
-                    width: SHADOW,
-                    height: SHADOW,
+                    width: shadow_size,
+                    height: shadow_size,
                     depth_or_array_layers: 1,
                 },
                 mip_level_count: 1,
@@ -1382,8 +1392,8 @@ impl Renderer {
         let vault = d.create_texture(&TextureDescriptor {
             label: Some("Sky visibility"),
             size: Extent3d {
-                width: 1792,
-                height: 1792,
+                width: sky_size,
+                height: sky_size,
                 depth_or_array_layers: 7,
             },
             mip_level_count: 1,
@@ -1402,7 +1412,7 @@ impl Renderer {
                 ..Default::default()
             })
         });
-        let cache = generate_cache(&d, &q);
+        let cache = generate_cache(&d, &q, cache_size);
         let eddies = generate_eddies(&d, &q);
         let mineral = mineral_volume(&d, &q);
         let sample = |mode, compare| {
@@ -1442,7 +1452,7 @@ impl Renderer {
         let seep_sites = ground[0].seepage.len() as u32;
         let seeps = d.create_buffer_init(&util::BufferInitDescriptor {
             label: Some("Wet cliff overhangs"),
-            contents: bytemuck::cast_slice(&ground[0].seepage),
+            contents: if ground[0].seepage.is_empty() { &[0u8; 32] } else { bytemuck::cast_slice(&ground[0].seepage) },
             usage: BufferUsages::STORAGE,
         });
         progress(78, "Preparing the waterfall").await;

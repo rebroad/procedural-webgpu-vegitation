@@ -1375,6 +1375,65 @@ impl<'a> Grove<'a> {
         self.orchid(path[3], v(0.93, 0.06, sign * 0.4), 0.32);
     }
 
+    // Sample the original cliff surface rather than building the entire canopy.
+    // These are the same frond, palm and broadleaf generators used in the full scene.
+    pub fn mobile_plants(&mut self, stone_vertices: usize, level: u32) {
+        let (attempts, limit, palms) = match level {
+            1 => (1800, 360_000, 4),
+            2 => (4200, 800_000, 8),
+            _ => (9000, 1_650_000, 12),
+        };
+        self.rng = Rng(SEED + 356);
+        let sites = [
+            (v(3.441, 3.373, -8.813), 2.226, 1.961),
+            (v(-4., 2.46, -7.2), 3.44, 1.61),
+            (v(-2.423, 3.257, -3.534), 0.912, 0.939),
+            (v(3.27, 1.74, 11.15), 4.22, 2.32),
+            (BANK_PALM, 2.463, 1.638),
+            (BANK_PALM * v(1., 1., -1.), 2.463, 1.638),
+            (v(-4.11, 1.2, -15.71), 3.72, 1.48),
+            (v(-4., 2.46, 7.2), 3.44, 1.61),
+            (v(-4.11, 1.2, 15.71), 3.72, 1.48),
+            (v(3.0, 4.5, -17.), 2.7, 1.65),
+            (v(-3.7, 4.2, -21.), 2.8, 1.5),
+            (v(4.0, 4.0, 3.), 2.8, 1.5),
+        ];
+        for &(p, h, r) in sites.iter().take(palms) {
+            if self.leaves.verts.len() >= limit { break; }
+            self.palm(p, h, r);
+        }
+        let mut occupied = std::collections::HashSet::new();
+        for _ in 0..attempts {
+            if self.leaves.verts.len() >= limit || stone_vertices == 0 { break; }
+            let i = (self.rng.unit() * stone_vertices as f32) as usize % stone_vertices;
+            let vert = self.wood.verts[i];
+            let p = vert.pos();
+            let n = vert.norm();
+            if p.y < 0.18 || p.y > 10. || p.x.abs() > 7. || p.z > 21. || n.y < -0.5
+                || p.y < bed(p.x, p.z) + 0.05 || washed(p) { continue; }
+            if !occupied.insert((p * 3.).round().as_ivec3()) { continue; }
+            let size = self.rng.range(0.20, 0.63);
+            let choice = self.rng.unit();
+            if choice < 0.29 {
+                self.fronds(p - n * 0.04, n, size, false);
+            } else if choice < 0.60 {
+                self.birdsnest(p - n * 0.02, n, size, true);
+            } else {
+                let tint = self.green(0.63);
+                self.tuft(p - n * 0.015, n, size * 0.6, tint, 9);
+            }
+        }
+        // Place several foreground specimens around the original camera.
+        for sign in [1., -1.] {
+            if self.leaves.verts.len() >= limit { break; }
+            let z = -4.31 * sign;
+            let x = if sign > 0. { 4.087 } else { 3.92 };
+            let root = v(x, self.floor(x, z), z);
+            self.birdsnest(root, V::Y, 0.83, true);
+            self.fronds(self.anchor(v(-2.01, 1.63, -3.69 * sign)), V::X, 0.81, false);
+        }
+    }
+
     pub fn canopy(&mut self) {
         for sign in [1., -1.] {
             self.rng = Rng(SEED + 356 + (sign < 0.) as u32 * 597);

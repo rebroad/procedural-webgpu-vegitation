@@ -90,6 +90,30 @@ async fn generate(
     ([ground, timber], layers, cover)
 }
 
+// The reduced original pipeline preserves the actual terrain and materials.
+// It deliberately avoids refine/fracture and full-scene plant reservations.
+async fn generate_mobile(
+    stone: &geology::Stone,
+    level: u32,
+    progress: impl AsyncFn(u8, &'static str),
+) -> ([mesh::Mesh; 2], [mesh::Mesh; LEAF_BATCHES], deposits::Alluvium) {
+    let mut ground = mesh::Mesh::sized(600_000, 1_300_000);
+    stone.mesh(&mut ground);
+    let count = ground.verts.len();
+    progress(15, "Meshing original limestone cliffs").await;
+    let support = support::Support::new(&ground);
+    let soil = geology::soil(&mut ground);
+    progress(25, "Growing original riverbanks").await;
+    let mut leaves = mesh::Mesh::sized(150_000, 220_000);
+    {
+        let mut forest = flora::Grove::new(stone, &mut ground, &mut leaves, soil, &support);
+        forest.mobile_plants(count, level);
+    }
+    progress(71, "Original palms and ferns ready").await;
+    let cover = deposits::Alluvium::default();
+    ([ground, mesh::Mesh::default()], [leaves, mesh::Mesh::default(), mesh::Mesh::default(), mesh::Mesh::default()], cover)
+}
+
 #[cfg(target_arch = "wasm32")]
 mod render;
 
@@ -107,6 +131,8 @@ mod browser {
         drift: crate::drift::Drift,
         camera: Camera,
         gfx: Renderer,
+        vertex_count: u32,
+        triangle_count: u32,
     }
 
     #[wasm_bindgen]
@@ -114,6 +140,7 @@ mod browser {
         pub async fn create(
             canvas: HtmlCanvasElement,
             on_progress: Option<js_sys::Function>,
+            mobile_level: Option<u32>,
         ) -> Result<Ravine, JsValue> {
             console_error_panic_hook::set_once();
             // Yield between batches so the menu can paint during CPU generation.
@@ -130,7 +157,14 @@ mod browser {
             };
             progress(5, "Shaping the ravine").await;
             let stone = geology::Stone::new();
-            let (mut ground, leaves, cover) = crate::generate(&stone, &progress).await;
+            let level = mobile_level.unwrap_or(0).min(3);
+            let (mut ground, leaves, cover) = if level == 0 {
+                crate::generate(&stone, &progress).await
+            } else {
+                crate::generate_mobile(&stone, level, &progress).await
+            };
+            let vertex_count = ground.iter().chain(leaves.iter()).map(|m| m.verts.len()).sum::<usize>() as u32;
+            let triangle_count = ground.iter().chain(leaves.iter()).map(|m| m.idx.len() / 3).sum::<usize>() as u32;
             progress(73, "Tracing the light").await;
             let camera = Camera::in_gorge(&mut ground[0]);
             let field = crate::lighting::voxelize(&stone, ground.each_ref(), &leaves);
@@ -144,6 +178,7 @@ mod browser {
                 &cover.0,
                 bytemuck::cast_slice(&channel),
                 &stone,
+                level,
                 progress,
             )
             .await?;
@@ -153,6 +188,8 @@ mod browser {
                 camera,
                 gfx,
                 drift,
+                vertex_count,
+                triangle_count,
             })
         }
         pub fn frame(&mut self, dt: f32, x: f32, y: f32, z: f32, dx: f32, dy: f32) -> u32 {
@@ -161,6 +198,8 @@ mod browser {
             self.gfx
                 .draw(&self.camera, dt, &mut self.drift, &self.stone)
         }
+        pub fn vertex_count(&self) -> u32 { self.vertex_count }
+        pub fn triangle_count(&self) -> u32 { self.triangle_count }
         pub fn latency_ms(&self) -> f32 {
             self.gfx.latency_ms()
         }
