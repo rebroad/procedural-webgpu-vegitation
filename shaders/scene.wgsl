@@ -142,10 +142,10 @@ fn projectPoint(p:vec3f)->vec4f{
 
 const beam=vec3f(4.14,3.74,2.79);
 fn exposure(p:vec3f)->vec4f{
-    return textureSampleLevel(probes,linearClamp,probeUV(p),0.);
+    return textureSampleLevel(probes,linearClamp,probeUV(p,probes),0.);
 }
 fn angular(p:vec3f)->vec4f{
-    let field=textureSampleLevel(probes,linearClamp,probeUV(p)+vec3f(1./6.,0.,0.),0.);
+    let field=textureSampleLevel(probes,linearClamp,probeUV(p,probes)+vec3f(1./6.,0.,0.),0.);
     let aperture=sat(sqrt(max(0.,field.a))*1.18);
     let shape=(field.xyz*2.-1.)*(0.401+0.414*aperture);
     return vec4f(shape,aperture);
@@ -231,7 +231,7 @@ fn angularField(st:vec3f,i:f32)->vec4f{
     return textureSampleLevel(probes,linearClamp,st+vec3f(i/6.,0.,0.),0.);
 }
 fn ambient(p:vec3f,n:vec3f,sky:f32,lobe:vec4f)->vec3f{
-    let st=probeUV(p+n*0.204);
+    let st=probeUV(p+n*0.204,probes);
     let probe=angularField(st,0.);
     let direction=angularField(st,1.);
     let x=angularField(st,2.);

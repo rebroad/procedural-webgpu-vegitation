@@ -63,9 +63,11 @@ fn shadow(t:texture_depth_2d,clip:vec4f)->f32{
 }
 @compute @workgroup_size(4,4,4)
 fn inject(@builtin(global_invocation_id) id:vec3u){
+    if(any(id>=textureDimensions(cells))){return;}
     let st=vec3i(id);
     let sample=textureLoad(cells,st,0);
-    let p=(vec3f(id)+0.5)*0.2-vec3f(8.,4.,30.);
+    let cellStep=16./f32(textureDimensions(cells).x);
+    let p=(vec3f(id)+0.5)*cellStep-vec3f(8.,4.,30.);
     var light=vec3f(0.);
     if(sample.a>0.){
         let gradient=normal(cells,st);
@@ -161,6 +163,7 @@ fn spiral(i:i32,n:i32,key:vec2f)->vec3f{
 // light from both sides, including transmission through the blade.
 @compute @workgroup_size(4,4,4)
 fn returnLight(@builtin(global_invocation_id) id:vec3u){
+    if(any(id>=textureDimensions(cells))){return;}
     let st=vec3i(id);
     let coat=textureLoad(reflectance,st,0);
     let direct=textureLoad(cells,st,0);
@@ -174,7 +177,7 @@ fn returnLight(@builtin(global_invocation_id) id:vec3u){
     let wall=smoothstep(0.39,0.93,amt)*smoothstep(0.34,0.89,coat.a);
     let origin=vec3f(id)+0.5+0.624*normal*wall;
     let key=rotation(id);
-    let count=32;
+    let count=select(16,32,textureDimensions(cells).x>=80u);
     var bounce=vec3f(0.);
     var skylight=0.;
     for(var i=0;i<count;i++){
@@ -185,7 +188,7 @@ fn returnLight(@builtin(global_invocation_id) id:vec3u){
         bounce+=turn*hit.light;
         skylight+=turn*hit.open*max(0.,ray.y*0.68+0.32);
     }
-    let h=min(0.,(origin.y-20.)*0.2);
+    let h=min(0.,origin.y*16./f32(textureDimensions(cells).x)-4.);
     let light=bounce+vec3f(0.54,0.63,0.711)*skylight*exp(vec3f(0.91,0.39,0.51)*h);
     let secondary=coat.rgb*light*(coat.a/f32(count));
     textureStore(result,st,vec4f(direct.rgb+secondary,direct.a));
@@ -196,6 +199,7 @@ fn returnLight(@builtin(global_invocation_id) id:vec3u){
 // green return from below cannot tilt the bright opening overhead.
 @compute @workgroup_size(4,4,4)
 fn gather(@builtin(global_invocation_id) id:vec3u){
+    if(any(id>=textureDimensions(cells))){return;}
     let st=vec3i(id);
     let dx=vec3i(i32(textureDimensions(cells).x),0,0);
     let origin=vec3f(id)+0.5;
@@ -216,7 +220,7 @@ fn gather(@builtin(global_invocation_id) id:vec3u){
     var diagonal=vec3f(0.);
     var crossTerms=vec3f(0.);
     var near=0.;
-    let count=72;
+    let count=select(24,72,textureDimensions(cells).x>=80u);
     let norm=1./f32(count);
     for(var i=0;i<count;i++){
         let d=spiral(i,count,key);

@@ -201,7 +201,7 @@ fn inWater(c:vec3f,t:f32,h:f32,st:vec2f,sky:f32,d:vec3f)->vec3f{
         let focus=0.217+0.946*beam.z/(1.+0.19*beam.z);
         let attenuation=exp(-extinction*(at-0.77*x.y));
         energy+=sun*focus*attenuation;
-        let light=textureSampleLevel(waterVolume,linearClamp,probeUV(x),0.);
+        let light=textureSampleLevel(waterVolume,linearClamp,probeUV(x,waterVolume),0.);
         let flux=max(vec3f(0.),light.rgb);
         let incidentLight=flux/(1.+max(0.,flux.g-0.134)*3.58);
         let source=vec3f(0.113,0.509,0.294)*incidentLight+light.a*vec3f(0.004,0.021,0.016);
@@ -277,7 +277,7 @@ fn poolLight(origin:vec3f,d:vec3f,path:f32)->Traversal{
         let u=f32(i)/28.;
         let end=t*u*(0.446+0.554*u);
         let x=origin+0.5*(start+end)*d;
-        let field=textureSampleLevel(waterVolume,linearClamp,probeUV(vec3f(x.x,min(x.y,0.),x.z)),0.);
+        let field=textureSampleLevel(waterVolume,linearClamp,probeUV(vec3f(x.x,min(x.y,0.),x.z),waterVolume),0.);
         let flux=max(vec3f(0.),field.rgb);
         let sky=vec3f(0.035,0.167,0.171)*field.a;
         let light=sky+flux*vec3f(0.092,0.37,0.407);

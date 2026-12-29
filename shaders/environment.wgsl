@@ -66,9 +66,10 @@ fn sunDisk(p:vec3f,n:vec3f,exitPoint:vec3f,depth:f32)->f32{
 fn sunLight(p:vec3f,n:vec3f)->f32{
     return sunDisk(p,n,p,0.);
 }
-fn probeUV(p:vec3f)->vec3f{
+fn probeUV(p:vec3f, field:texture_3d<f32>)->vec3f{
     let uvw=(p+vec3f(8.,4.,30.))/vec3f(16.,17.6,54.4);
-    return vec3f(clamp(uvw.x,0.00625,0.99375)/6.,uvw.yz);
+    let halfCell=3./f32(textureDimensions(field).x);
+    return vec3f(clamp(uvw.x,halfCell,1.-halfCell)/6.,uvw.yz);
 }
 fn skyLight(p:vec3f)->f32{
     let clip=g.sky*vec4f(p,1.);
