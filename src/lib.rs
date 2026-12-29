@@ -167,7 +167,8 @@ mod browser {
             let triangle_count = ground.iter().chain(leaves.iter()).map(|m| m.idx.len() / 3).sum::<usize>() as u32;
             progress(73, "Tracing the light").await;
             let camera = Camera::in_gorge(&mut ground[0]);
-            let field = crate::lighting::voxelize(&stone, ground.each_ref(), &leaves);
+            let light_grid = crate::lighting::grid_size(level);
+            let field = crate::lighting::voxelize_sized(&stone, ground.each_ref(), &leaves, light_grid);
             let channel = crate::hydraulics::bathymetry(&stone);
             progress(76, "Preparing the water").await;
             let gfx = Renderer::new(
@@ -175,6 +176,7 @@ mod browser {
                 ground,
                 leaves,
                 bytemuck::cast_slice(&field),
+                light_grid,
                 &cover.0,
                 bytemuck::cast_slice(&channel),
                 &stone,

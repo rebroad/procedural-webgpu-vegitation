@@ -19,12 +19,13 @@ impl LightBake {
         d: &Device,
         q: &Queue,
         field: &[u8],
+        size: [u32; 3],
         sun: &TextureView,
         sky: &TextureView,
         uniform: &Buffer,
         clamp: &Sampler,
     ) -> (Self, TextureView) {
-        let [width, height, depth_or_array_layers] = crate::lighting::SIZE;
+        let [width, height, depth_or_array_layers] = size;
         let desc = TextureDescriptor {
             label: Some("Canopy light transport"),
             size: Extent3d {
@@ -112,7 +113,7 @@ impl LightBake {
                     layout: &pipe.get_bind_group_layout(0),
                     entries: &entries,
                 });
-                let grid = crate::lighting::SIZE.map(|v| (v >> level).div_ceil(4));
+                let grid = size.map(|v| (v >> level).div_ceil(4));
                 stages.push(Stage {
                     pipeline: pipe.clone(),
                     bindings,

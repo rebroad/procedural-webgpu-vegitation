@@ -133,7 +133,7 @@ impl Batch {
     fn new(device: &Device, mut m: Mesh, subject: Subject) -> Self {
         m.finish();
         let vb = device.create_buffer_init(&util::BufferInitDescriptor {
-            label: None,
+            label: Some(match subject { Subject::Terrain => "Terrain vertices", Subject::Leaf => "Foliage vertices", Subject::Flow => "Water vertices" }),
             contents: bytemuck::cast_slice(&m.verts),
             usage: BufferUsages::VERTEX,
         });
@@ -467,17 +467,16 @@ fn generate_cache(d: &Device, q: &Queue, size: u32) -> TextureView {
     texture.create_view(&Default::default())
 }
 
-fn mineral_volume(d: &Device, q: &Queue) -> TextureView {
-    const SIZE: u32 = 128;
-    const LEVELS: u32 = SIZE.ilog2() + 1;
+fn mineral_volume(d: &Device, q: &Queue, size: u32) -> TextureView {
+    let levels = size.ilog2() + 1;
     let block = d.create_texture(&TextureDescriptor {
         label: Some("Carbonate sample"),
         size: Extent3d {
-            width: SIZE,
-            height: SIZE,
-            depth_or_array_layers: SIZE,
+            width: size,
+            height: size,
+            depth_or_array_layers: size,
         },
-        mip_level_count: LEVELS,
+        mip_level_count: levels,
         sample_count: 1,
         dimension: TextureDimension::D3,
         format: Format::Rgba8Unorm,
@@ -499,7 +498,7 @@ fn mineral_volume(d: &Device, q: &Queue) -> TextureView {
     let reduce = stage("reduce");
     let mut enc = d.create_command_encoder(&Default::default());
     let mut prev = None;
-    for level in 0..LEVELS {
+    for level in 0..levels {
         let next = block.create_view(&TextureViewDescriptor {
             base_mip_level: level,
             mip_level_count: Some(1),
@@ -516,7 +515,7 @@ fn mineral_volume(d: &Device, q: &Queue) -> TextureView {
         let mut pass = enc.begin_compute_pass(&Default::default());
         pass.set_pipeline(pipe);
         pass.set_bind_group(0, &bind, &[]);
-        let n = (SIZE >> level).div_ceil(4);
+        let n = (size >> level).div_ceil(4);
         pass.dispatch_workgroups(n, n, n);
         prev = Some(next);
     }
@@ -1265,6 +1264,7 @@ impl Renderer {
         ground: [Mesh; 2],
         mut leaves: [Mesh; crate::LEAF_BATCHES],
         exposure: &[u8],
+        light_grid: [u32; 3],
         ground_cover: &[u8],
         channel: &[u8],
         stone: &crate::geology::Stone,
@@ -1414,7 +1414,7 @@ impl Renderer {
         });
         let cache = generate_cache(&d, &q, cache_size);
         let eddies = generate_eddies(&d, &q);
-        let mineral = mineral_volume(&d, &q);
+        let mineral = mineral_volume(&d, &q, if matches!(mobile_level, 1 | 2) { 64 } else { 128 });
         let sample = |mode, compare| {
             d.create_sampler(&SamplerDescriptor {
                 address_mode_u: mode,
@@ -1430,7 +1430,9 @@ impl Renderer {
         let repeat = sample(AddressMode::Repeat, None);
         let clamp = sample(AddressMode::ClampToEdge, None);
         let compare = sample(AddressMode::ClampToEdge, Some(CompareFunction::LessEqual));
-        let (bake, probes) = LightBake::new(&d, &q, exposure, &sun, &sky[0], &global[2].0, &clamp);
+        progress(76, "Allocating directional light field").await;
+        let (bake, probes) = LightBake::new(&d, &q, exposure, light_grid, &sun, &sky[0], &global[2].0, &clamp);
+        progress(77, "Channel simulation").await;
         let (stream, current) = stream::Stream::new(&d, &q, channel);
         let inputs = WaterInputs {
             uniform: &global[0].0,
@@ -1439,14 +1441,20 @@ impl Renderer {
             clamp: &clamp,
             current: &current,
         };
+        progress(77, "Caustic light pipelines").await;
         let (focus, photons) = LightFocus::new(&d, &inputs);
+        progress(77, "Plunge pool and ripples").await;
         let plunge = plunge::Plunge::new(&d, &q, &inputs, stone);
+        progress(77, "Water and air simulation").await;
         let (aeration, field) =
             aeration::Aeration::new(&d, &q, &inputs, &eddies, &crate::hydraulics::cavity(stone));
+        progress(77, "Bubble ordering").await;
         let order = order::BubbleOrder::new(&d, inputs.uniform, &aeration.bubbles);
         let curtain = crate::water::curtain();
         let jets = crate::water::filaments();
+        progress(77, "Waterfall optics").await;
         let (opacity, light) = opacity::Opacity::new(&d, &inputs, &curtain, &jets);
+        progress(77, "Bubble lighting").await;
         let bubble_light =
             bubble_light::BubbleLight::new(&d, &inputs, &aeration.bubbles, &field, &light);
         let seep_sites = ground[0].seepage.len() as u32;
@@ -1456,7 +1464,9 @@ impl Renderer {
             usage: BufferUsages::STORAGE,
         });
         progress(78, "Preparing the waterfall").await;
+        progress(77, "Splash collisions").await;
         let strikes = strikes::Strikes::new(&d, inputs.uniform, &ground[0]);
+        progress(77, "Water ripples").await;
         let rings = rings::Rings::new(&d, &q, &inputs, &seeps, &strikes.flights);
         let jumps = jumps::Jumps::new(&d, &inputs);
         let litter = d.create_buffer(&BufferDescriptor {
@@ -1502,6 +1512,7 @@ impl Renderer {
         // Exchange its pressure volume for the irradiance probes while
         // tracing light between the riverbed and the surface.
         let river_light = materials(&wet, &probes, &eddies, &light);
+        progress(77, "Compiling original scene pipelines").await;
         let program = Programs::new(&d, &globals, &tex, &wet, config.format);
         let meter = meter::Meter::new(&d);
         let wash = wash::Wash::new(&d);
